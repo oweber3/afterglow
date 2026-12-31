@@ -762,12 +762,13 @@ export function mountQuickPanel(ag, options = {}) {
     karaokeNote.setAttribute("role", "status");
     karaokeNote.hidden = true;
     karaokeRow.append(karaokeInput);
-    lookCard.append(karaokeRow, karaokeNote);
+    // A look with no options of its own (Vinyl) has no Look card: the switch sits with the lyrics.
+    (lookCard || lyricsCard).append(karaokeRow, karaokeNote);
   }
 
   function syncKaraoke() {
     const k = ag.karaoke;
-    const visible = !!lookCard && k?.available === true && ag.connected !== false;
+    const visible = groups.length > 0 && k?.available === true && ag.connected !== false;
     if (visible && !karaokeRow) addKaraoke();
     if (!karaokeRow) return;
     karaokeRow.hidden = !visible;

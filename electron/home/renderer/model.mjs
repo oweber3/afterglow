@@ -170,6 +170,7 @@ const LOOK_DETAILS = {
   map: ["The song walks you across a city at night.", "#9cc4ff", "#5a86d6", "#7a6cf0"],
   neon: ["A thin, hot current runs through every word.", "#ff5f9e", "#c23a86", "#9b57ff"],
   notifications: ["The lyrics come in as a stack of notifications.", "#b8a6ff", "#7d6bff", "#4fd0e0"],
+  vinyl: ["The album on the turntable, the words on the wall.", "#f0b06a", "#b5562c", "#7a3a1c"],
   ribbon: ["The line unspools like one long thread of light.", "#ffa06b", "#ff7a52", "#ff4f7a"],
 };
 

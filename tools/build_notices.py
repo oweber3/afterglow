@@ -337,6 +337,7 @@ FONTS = (
     ("Inter", "OFL-1.1", "https://github.com/rsms/inter"),
     ("Nunito", "OFL-1.1", "https://github.com/googlefonts/nunito"),
     ("Newsreader", "OFL-1.1", "https://github.com/productiontype/Newsreader"),
+    ("Hedvig Letters Serif", "OFL-1.1", "https://github.com/KanonFoundry/HedvigLetters"),
     ("Roboto Condensed", "OFL-1.1", "https://github.com/googlefonts/roboto-2"),
     ("TeX Gyre Heros", "LPPL-1.3c", "https://www.gust.org.pl/projects/e-foundry/tex-gyre"),
 )
@@ -345,6 +346,9 @@ FONT_LICENSE_FILES = {"OFL-1.1": ("OFL.txt",), "LPPL-1.3c": ("GUST-FONT-LICENSE.
 # Texts a font's license file points at, which no font folder carries: (file, path).
 FONT_EXTRA_FILES = {"TeX Gyre Heros": (("LPPL-1.3c.txt", LICENSES / "LPPL-1.3c.txt"),)}
 FONT_NOTES = {
+    "Hedvig Letters Serif": (
+        "Latin subsets, shipped as woff2 files in web/shared/fonts and used by the Vinyl look."
+    ),
     "TeX Gyre Heros": (
         "A Latin subset, shipped as a woff2 file in electron/settings/renderer/fonts and "
         "used by the Settings window's headings. Its GUST Font License is the LaTeX Project "

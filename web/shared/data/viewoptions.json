@@ -193,6 +193,11 @@
         { "key": "lyrics_full_line", "pin": true }
       ],
       "lyrics": ["lyrics_text_scale", "lyrics_font", "accent_color"]
+    },
+    "vinyl": {
+      "label": "Vinyl",
+      "own": [],
+      "lyrics": ["lyrics_text_scale", "lyrics_font"]
     }
   },
   "options": {

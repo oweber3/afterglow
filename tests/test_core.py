@@ -415,7 +415,7 @@ def test_views_in_cycle_order():
     from mock.feed import VIEWS as mock_views
 
     assert P.VIEWS == ("kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "lens", "aura", "glass",
-                       "notifications", "liquid", "map", "eclipse", "album_art", "off")
+                       "notifications", "liquid", "map", "eclipse", "vinyl", "album_art", "off")
     assert mock_views == P.VIEWS
 
 

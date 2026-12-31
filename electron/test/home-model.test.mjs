@@ -160,7 +160,7 @@ test("the gallery has every look the backend accepts, once, by name", () => {
   const { view, name } = HOME_LOOKS.find((look) => look.view === "notifications");
   assert.equal(view, "notifications");
   assert.equal(name, "Notifications");
-  assert.equal(HOME_LOOKS.length, 14);
+  assert.equal(HOME_LOOKS.length, 15);
 });
 
 test("a look Home doesn't know keeps its own name, never another look's", () => {
@@ -179,13 +179,13 @@ test("a look Home doesn't know keeps its own name, never another look's", () => 
 });
 
 test("gallery navigation wraps in the approved order", () => {
-  assert.equal(HOME_LOOKS.length, 14);
+  assert.equal(HOME_LOOKS.length, 15);
   for (const look of HOME_LOOKS) {
     assert.ok(PREVIEW_VIEWS.includes(look.view), look.view);
     assert.ok(VIEWS.includes(look.view), look.view);
   }
-  assert.equal(nextLook("ribbon", 1), "album_art");
-  assert.equal(nextLook("album_art", -1), "ribbon");
+  assert.equal(nextLook("vinyl", 1), "album_art");
+  assert.equal(nextLook("album_art", -1), "vinyl");
   assert.equal(nextLook("constellation", 1), "eclipse");
   assert.equal(nextLook("eclipse", -1), "constellation");
   assert.equal(nextLook("eclipse", 1), "glass");
@@ -194,6 +194,7 @@ test("gallery navigation wraps in the approved order", () => {
   assert.equal(nextLook("neon", 1), "notifications");
   assert.equal(nextLook("notifications", -1), "neon");
   assert.equal(nextLook("notifications", 1), "ribbon");
+  assert.equal(nextLook("ribbon", 1), "vinyl");
 });
 
 test("favourites use gallery order and navigation stays within the visible looks", () => {

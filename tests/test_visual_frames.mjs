@@ -7,6 +7,7 @@ import { openLook } from "./browser/feed.mjs";
 
 const phrase = "Copper meadow evening fern";
 const selectors = {
+  vinyl: "#wall .line.on .word",
   eclipse: ".lyric-layer.on .lyric-word.current",
   kinetic: "#words .row .wrap > span:first-child",
   neon: ".sign .row .w .t",

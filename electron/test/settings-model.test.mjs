@@ -17,8 +17,8 @@ const settingsMsg = (o = {}) => ({
 });
 
 test("view picker offers every view in the spec's order", () => {
-  assert.deepEqual(VIEW_CHOICES.map((v) => v.label), ["Kinetic", "Bubbles", "Constellation", "Album", "Ribbon", "Neon", "Cascade", "Lens", "Aura", "Glass", "Notifications", "Liquid", "Map", "Eclipse"]);
-  assert.deepEqual(VIEWS, ["kinetic", "bubbles", "constellation", "album_art", "ribbon", "neon", "cascade", "lens", "aura", "glass", "notifications", "liquid", "map", "eclipse", "off"]);
+  assert.deepEqual(VIEW_CHOICES.map((v) => v.label), ["Kinetic", "Bubbles", "Constellation", "Album", "Ribbon", "Neon", "Cascade", "Lens", "Aura", "Glass", "Notifications", "Liquid", "Map", "Eclipse", "Vinyl"]);
+  assert.deepEqual(VIEWS, ["kinetic", "bubbles", "constellation", "album_art", "ribbon", "neon", "cascade", "lens", "aura", "glass", "notifications", "liquid", "map", "eclipse", "vinyl", "off"]);
 });
 
 test("sanitizePatch keeps valid values and rejects bad ones, key by key", () => {
@@ -118,7 +118,7 @@ test("lyric font and alignment: the values, the defaults, and the Alignment row"
   assert.equal(alignRow(flat([["a", "off"]])).disabled, false);
   assert.equal(alignRow(flat([["a", "kinetic"]], { all_monitors_enabled: false })).disabled, false);
   const fixedNote = alignRow(flat([["a", "kinetic"]])).note;
-  assert.match(fixedNote, /Bubbles, Kinetic, Constellation, Lens, Glass, Notifications, Liquid, Map, Eclipse or Album/);
+  assert.match(fixedNote, /Bubbles, Kinetic, Constellation, Lens, Glass, Notifications, Liquid, Map, Eclipse, Vinyl or Album/);
   // the disabled note names every view ALIGN_NOTE names
   for (const name of ALIGN_NOTE.replace(/ always keep their own$/, "").split(/, | and /)) {
     assert.ok(fixedNote.includes(name), `the disabled note names ${name}`);
@@ -508,14 +508,14 @@ test("each view's options: one group per view, each with its own options and not
     const own = live.filter((k) => k.startsWith(`${prefix}_`));
     assert.deepEqual(g.rows.filter((r) => own.includes(r.key)).map((r) => r.key).sort(), own.sort(), `${g.label}: every look option`);
     for (const r of g.rows) if (own.includes(r.key)) assert.ok(r.group || r.pin, `${r.key}: pinned up front or under a heading`);
-    const main = { eclipse: 1, notifications: 2 }[g.view] || 3; // Eclipse has one choice; Notifications its background and the top
+    const main = { eclipse: 1, notifications: 2, vinyl: 0 }[g.view] ?? 3; // Vinyl has none, Eclipse one; Notifications its background and the top
     assert.equal(g.rows.filter((r) => r.pin && r.key !== "lyrics_full_line").length, main, `${g.label}: main options up front`);
   }
   const mm = VIEW_GROUPS.find((g) => g.view === "bubbles").rows.find((r) => r.key === "bubbles_map_moments");
   assert.equal(mm.needs, "bubbles_place_card", "journey and mood maps depend on the place card");
   assert.equal(mm.label, "Journey and mood maps");
   for (const g of VIEW_GROUPS) {
-    if (g.view !== "aura" && g.view !== "eclipse") assert.equal(g.rows[0].label, "Background", `${g.label}: background first`);
+    if (!["aura", "eclipse", "vinyl"].includes(g.view)) assert.equal(g.rows[0].label, "Background", `${g.label}: background first`);
   }
   assert.deepEqual(of("map"), ["map_background", "map_fills_display", "map_tilted"]);
   assert.deepEqual(VIEW_GROUPS.find((g) => g.view === "map").follows, []);

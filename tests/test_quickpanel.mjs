@@ -133,8 +133,8 @@ test("every view mounts the panel and lists its background first when it has one
     const src = readFileSync(new URL(`web/views/${v}/${v}.js`, root), "utf8");
     assert.match(src, /mountQuickPanel\(ag,/, v);
     assert.match(src, new RegExp(`viewQuickOptions\\("${v}"\\)`), v);
-    // Aura, Map and Eclipse draw their own backgrounds.
-    if (v === "aura" || v === "map" || v === "eclipse") continue;
+    // Aura, Map, Eclipse and Vinyl draw their own backgrounds.
+    if (v === "aura" || v === "map" || v === "eclipse" || v === "vinyl") continue;
     assert.equal(viewQuickOptions(v).find((g) => g.place === "look").options[0].key, `${v}_background`, `${v}: its background first`);
   }
 });
@@ -149,7 +149,7 @@ test("the shared list (data/viewoptions.json): every view, known keys only", () 
   for (const [k, s] of Object.entries(VIEW_OPTIONS.options)) assert.ok(s.help && !/\.$/.test(s.help), `${k}: one line of help, no full stop`);
   const listed = Object.values(VIEW_OPTIONS.views).flatMap((d) => d.own.map((o) => o.key)).filter((k) => k in VIEW_OPTIONS.options);
   const live = Object.keys(VIEW_OPTIONS.options).filter((k) => !VIEW_OPTIONS.options[k].retired);
-  const retiredKaraoke = Object.keys(VIEW_OPTIONS.views).map((view) => view + "_karaoke");
+  const retiredKaraoke = Object.keys(VIEW_OPTIONS.views).filter((view) => view !== "vinyl").map((view) => view + "_karaoke");
   assert.deepEqual(listed.sort(), live.sort(), "every look option sits in exactly one view, a retired one in none");
   assert.deepEqual(Object.keys(VIEW_OPTIONS.options).filter((k) => VIEW_OPTIONS.options[k].retired).sort(), ["album_progress", "album_controls", "album_lyrics_size", "bubbles_shape", "bubbles_tail", "bubbles_column", "bubbles_history", "bubbles_ripples", "bubbles_typing", "cascade_size", "cascade_spacing", "constellation_label_size", "constellation_link_brightness", "constellation_drift", "neon_card_frame", "neon_wash", "ribbon_trail", "ribbon_idle", ...retiredKaraoke].sort(),
     "the Album screen's own time bar and buttons gave way to the player bar; the owner cut the rest");
@@ -205,6 +205,7 @@ test("pinned and grouped: Look holds the background and pinned options, the rest
     liquid: ["liquid_background", "liquid_highlight", "liquid_melt"],
     map: ["map_background", "map_fills_display", "map_tilted"],
     eclipse: ["eclipse_flow"],
+    vinyl: [],
   };
   // the shared "Show full line" switch, in the looks that otherwise hide the words still to come
   for (const v of ["bubbles", "cascade", "constellation", "neon", "ribbon", "liquid", "notifications", "eclipse"]) PINS[v].push("lyrics_full_line");
@@ -215,7 +216,7 @@ test("pinned and grouped: Look holds the background and pinned options, the rest
       assert.ok(!(o.pin && o.group), `${v} ${o.key}: pinned or grouped, not both`);
     }
     assert.deepEqual(d.own.filter((o) => o.pin).map((o) => o.key), PINS[v], v);
-    const look = viewQuickOptions(v).find((g) => g.place === "look").options.map((o) => o.key);
+    const look = (viewQuickOptions(v).find((g) => g.place === "look")?.options || []).map((o) => o.key);
     const bg = d.own.some((o) => o.key === "background") ? [`${v}_background`] : [];
     assert.deepEqual(look, [...bg, ...PINS[v]], `${v}: Look`);
     // the groups behind More options keep the list's groups, in its order

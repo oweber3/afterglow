@@ -1,0 +1,57 @@
+/* Vinyl: a rendered room (room/), with the lyrics written on its wall. The room's own colours are
+   the look's artwork; fonts and chrome come from the shared files. --wall-* and --lyric-size are
+   set by vinyl.js from the numbers the room was rendered with (scene.js). */
+:root {
+  color-scheme: dark;
+  background: #1c0f08;
+  --ink: #3a1d0c;
+  --ink-ahead: rgb(58 29 12 / .3);
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; }
+#room, #stage { position: fixed; left: 0; top: 0; pointer-events: none; }
+#room { max-width: none; transform-origin: 0 0; }
+#stage { width: 100%; height: 100%; opacity: 0; transition: opacity .3s ease; }
+#stage.on { opacity: 1; }
+
+#wall {
+  position: fixed;
+  left: var(--wall-x, 6%);
+  top: var(--wall-y, 9%);
+  width: var(--wall-w, 42%);
+  height: var(--wall-h, 24%);
+  pointer-events: none;
+}
+.line {
+  position: absolute;
+  inset: 0 0 auto;
+  margin: 0;
+  font-family: var(--lyrics-font, "Afterglow Letters", Georgia, serif);
+  font-weight: var(--lyrics-wr, 400);
+  font-size: var(--lyric-size, 60px);
+  line-height: 1.12;
+  letter-spacing: -.022em;
+  text-transform: lowercase;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  color: var(--ink-ahead);
+  opacity: 0;
+  transition: opacity .28s ease;
+}
+.line.on { opacity: 1; transition-duration: .42s; }
+.line.note { color: rgb(58 29 12 / .62); }
+
+/* The ink soaks in along the word being sung: --edge is where it has got to (vinyl.js). */
+.word.sung { color: var(--ink); }
+.word.now {
+  color: transparent;
+  background: linear-gradient(90deg, var(--ink) calc(var(--edge) - 70%), var(--ink-ahead) var(--edge));
+  -webkit-background-clip: text;
+  background-clip: text;
+  /* Room for descenders and overhanging letters inside the painted box. */
+  padding: .1em .04em .2em;
+  margin: 0 -.04em;
+}
+
+html.reduced .line, html.reduced #stage { transition: none; }

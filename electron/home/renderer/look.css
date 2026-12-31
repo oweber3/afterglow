@@ -136,6 +136,14 @@ img[data-logo]:not([src]) { visibility: hidden; }
 }
 .pv-eclipse .l { width: 62%; }
 .pv-eclipse .l.hi { width: 80%; }
+/* vinyl: a line on the wall, a sleeve standing and a record lying beside it */
+.pv-vinyl .in { display: block; padding: 0; }
+.pv-vinyl .l.hi { position: absolute; left: 14%; top: 20%; width: 40%; }
+.pv-vinyl .sleeve { position: absolute; left: 14%; bottom: 18%; width: 34cqmin; aspect-ratio: 1; background: var(--ag-home-accent); border-radius: var(--ag-radius-3); }
+.pv-vinyl .disc {
+  position: absolute; right: 14%; bottom: 18%; width: 48cqmin; height: 22cqmin; border-radius: var(--ag-radius-circle);
+  background: radial-gradient(closest-side, var(--ag-home-accent) 32%, var(--ag-black) 34%); box-shadow: 0 0 0 1px var(--ag-white-22);
+}
 /* constellation: stars around a line */
 .pv-constellation .d { position: absolute; width: max(2px, 3.5cqmin); height: max(2px, 3.5cqmin); border-radius: var(--ag-radius-circle); background: var(--ag-white); }
 .pv-constellation .d:nth-child(1) { left: 18%; top: 24%; }

@@ -1176,6 +1176,30 @@ test("eclipse: the connection is followed, and a short plain lyric never runs ou
   }
 });
 
+test("vinyl: without WebGL the wall still says what is going on, and plain lyrics are read", async () => {
+  const view = await boot("vinyl");
+  const wall = () => textIn(view, "#wall .line.on");
+  try {
+    assert.equal(view.error, null, `vinyl booted: ${view.error && view.error.stack}`);
+    step(view, 2);
+    assert.equal(wall(), "Waiting for Afterglow…");
+    connect(view);
+    step(view, 3);
+    assert.equal(wall(), "Nothing playing");
+    send(view, { type: "track", track: TRACK });
+    send(view, { type: "lyrics", ...PLAIN });
+    send(view, playback(TRACK.id, 40000));
+    step(view, 3);
+    assert.match(wall(), /Quiet|boats|home/, "the last plain line is on the wall");
+    send(view, { type: "lyrics", ...SYNced });
+    send(view, playback(TRACK.id, 8000, true));
+    step(view, 3);
+    assert.equal(wall(), "…", "a gap is the dots");
+  } finally {
+    view.restore();
+  }
+});
+
 // --- Notifications: the line it says is a live region, written once per change (AG06) --------
 
 test("notifications: its one line is a live region, written once per change and not per frame", async () => {
